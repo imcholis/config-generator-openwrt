@@ -1,0 +1,41 @@
+<%+header%>
+<style type="text/css">
+.og-summary{display:flex;flex-wrap:wrap;gap:.4rem 1.25rem;font-size:90%;opacity:.8;margin:.25rem 0 .75rem}
+.og-flash{padding:.55rem .75rem;border-radius:4px;margin-bottom:.75rem;font-size:95%}
+.og-flash.og-ok{background:#e8f5e9;color:#1b5e20}
+.og-flash.og-err{background:#ffebee;color:#b71c1c}
+.og-tabs{margin-bottom:0}
+.og-tabcontent{margin-top:0}
+.og-count{font-weight:400;opacity:.6;font-size:90%}
+.og-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 1.5rem}
+@media (max-width:900px){.og-grid{grid-template-columns:1fr}}
+.og-label{font-weight:700;font-size:13px;margin:.5rem 0 .35rem;padding-top:.35rem;display:flex;align-items:center}
+.og-form .cbi-value{display:flex;width:100%;box-sizing:border-box;padding:.35rem 0;align-items:flex-start}
+.og-form .cbi-value-title{float:none;flex:0 0 11rem;width:11rem;padding:0 .75rem 0 0;text-align:left;font-size:95%;box-sizing:border-box}
+.og-form .cbi-value-field{flex:1 1 auto;min-width:0;display:block}
+.og-form .cbi-value-field input[type=text],.og-form .cbi-value-field input[type=password],.og-form .cbi-value-field select.cbi-input-select{width:100%;max-width:26rem;min-width:0;box-sizing:border-box}
+.og-form .cbi-value-field textarea{width:100%;box-sizing:border-box}
+.og-checks{display:flex;flex-wrap:wrap;gap:.35rem 1.1rem;align-items:center}
+.og-checks label{display:inline-flex;align-items:center;gap:.35rem;margin:0;white-space:nowrap;font-size:95%}
+.og-actions{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin-top:.75rem}
+.og-inline{display:inline-block;margin:0}
+.og-table-wrap{overflow-x:auto;margin-top:.25rem}
+.og-table-wrap table.table{width:100%;margin:0}
+.og-table-wrap th{white-space:nowrap}
+.og-table-wrap td .cbi-input-text,.og-table-wrap td select.cbi-input-select{width:100%;min-width:0;box-sizing:border-box}
+.og-table-wrap .td{padding:.35rem .4rem;vertical-align:middle}
+.og-wide-table{min-width:1050px}
+.og-nowrap{white-space:nowrap}
+.og-nowrap .btn{padding:.25rem .55rem;min-width:0}
+.og-picklist{max-height:280px;overflow-y:auto;border:1px solid rgba(128,128,128,.35);padding:.5rem .65rem;border-radius:3px;display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:.3rem .75rem}
+.og-picklist label{display:flex;gap:.35rem;align-items:center;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:95%}
+.og-pager{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin-top:.75rem}
+.og-pageinfo{font-size:90%;opacity:.75}
+.og-preview{width:100%;height:50vh;font-family:monospace;font-size:12px;box-sizing:border-box;margin-top:.5rem}
+.cbi-section h4{margin:.9rem 0 .4rem}
+.og-cta{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.5rem;align-items:center;margin:1.25rem 0 .5rem;padding:.7rem 1rem;border-radius:4px;background:rgba(128,128,128,.08);font-size:90%}
+.og-cta a{font-weight:600}
+.og-cta-note{opacity:.65}
+</style>
+<% write(body) %>
+<%+footer%>
