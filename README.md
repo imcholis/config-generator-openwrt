@@ -32,6 +32,8 @@ A LuCI web page for OpenWrt that turns a list of **bugs** (card/domain entries) 
 | ![Bug](screenshots/bug.png) | ![Group](screenshots/group.png) |
 | **RULES & DNS** | **DEFAULTS** |
 | ![Rules & DNS](screenshots/rules-dns.png) | ![Defaults](screenshots/defaults.png) |
+| **KOMUNITAS** | |
+| ![Komunitas](screenshots/komunitas.png) | |
 
 *(Screenshots use demo data — no real accounts or credentials.)*
 
