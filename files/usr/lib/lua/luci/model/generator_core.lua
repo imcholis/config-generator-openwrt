@@ -11,6 +11,11 @@ M.DATA = M.DIR .. "/data.json"
 M.ACCOUNTS = M.DIR .. "/accounts.conf"
 M.CONFDIR = "/etc/openclash/config"
 
+M.REPO = "imcholis/config-generator-openwrt"
+M.BUGS_URLS = {
+	"https://raw.githubusercontent.com/" .. M.REPO .. "/main/bugs/cards.json",
+	"https://cdn.jsdelivr.net/gh/" .. M.REPO .. "@main/bugs/cards.json",
+}
 M.METHODS = { "WS", "SNI", "Wildcard" }
 M.PROTOS = { "trojan", "vless", "vmess" }
 M.PROTO_TAG = { trojan = "Trojan", vless = "Vless", vmess = "VMess" }
@@ -151,7 +156,13 @@ function M.defaults()
 		bugs = {},
 		groups = {},
 		rules = {},
-		state = { last_active = "", previous_active = "", last_file = "" },
+		state = {
+			last_active = "",
+			previous_active = "",
+			last_file = "",
+			bugs_version = 0,
+			bugs_updated_at = "",
+		},
 	}
 end
 
@@ -223,6 +234,130 @@ function M.seed_bugs(d)
 	end
 end
 
+local function valid_list(value, allowed, lower)
+	local out, seen = {}, {}
+	if type(value) == "string" then value = { value } end
+	if type(value) ~= "table" then return out end
+	for _, raw in ipairs(value) do
+		local item = trim(raw)
+		if lower then item = item:lower() end
+		if allowed[item] and not seen[item] then
+			seen[item] = true
+			out[#out + 1] = item
+		end
+	end
+	return out
+end
+
+local function same_set(a, b)
+	if #a ~= #b then return false end
+	local seen = {}
+	for _, v in ipairs(a) do seen[v] = true end
+	for _, v in ipairs(b) do
+		if not seen[v] then return false end
+	end
+	return true
+end
+
+-- Merge katalog bug dari GitHub (bugs/cards.json) ke data lokal.
+function M.merge_cards(d, payload)
+	if type(payload) == "string" then
+		local ok, parsed = pcall(jsonc.parse, payload)
+		if not ok or type(parsed) ~= "table" then
+			return nil, "Data bug remote tidak valid (JSON rusak)."
+		end
+		payload = parsed
+	end
+	if type(payload) ~= "table" or type(payload.cards) ~= "table" then
+		return nil, "Data bug remote tidak memiliki daftar kartu."
+	end
+	local have_slug, by_slug, by_remote, by_key = {}, {}, {}, {}
+	for _, b in ipairs(d.bugs) do
+		if b.slug then
+			have_slug[b.slug] = true
+			by_slug[b.slug] = b
+		end
+		if b.remote_id and b.remote_id ~= "" then by_remote[b.remote_id] = b end
+		by_key[tostring(b.name or "") .. "|" .. tostring(b.address or "")] = b
+	end
+	local allowed_m, allowed_p = {}, {}
+	for _, m in ipairs(M.METHODS) do allowed_m[m] = true end
+	for _, p in ipairs(M.PROTOS) do allowed_p[p] = true end
+	local summary = { added = 0, updated = 0, unchanged = 0, skipped = 0 }
+	for _, card in ipairs(payload.cards) do
+		local okcard = type(card) == "table"
+		local name, address, cid = "", "", ""
+		if okcard then
+			name = trim(card.name)
+			address = trim(card.address)
+			cid = trim(card.id)
+			if cid == "" then cid = M.slugify(name) end
+		end
+		local methods = okcard and valid_list(card.methods, allowed_m, false) or {}
+		local protos = okcard and valid_list(card.protocols, allowed_p, true) or {}
+		local status = okcard and tostring(card.status or "active"):lower() or ""
+		if not okcard or name == "" or address == "" or #methods == 0 or #protos == 0
+			or (status ~= "" and status ~= "active") then
+			summary.skipped = summary.skipped + 1
+		else
+			local key = name .. "|" .. address
+			local bug = by_remote[cid] or by_key[key]
+			if not bug then
+				-- migrasi instalasi lama: slug sama + nama sama dianggap kartu yang sama
+				local sb = by_slug[cid]
+				if sb and sb.name == name then bug = sb end
+			end
+			if not bug then
+				local base = M.slugify(name)
+				local slug = base
+				if have_slug[slug] then slug = base .. "_" .. M.slugify(cid) end
+				local n = 2
+				while have_slug[slug] do
+					slug = base .. "_" .. M.slugify(cid) .. n
+					n = n + 1
+				end
+				bug = {
+					slug = slug,
+					name = name,
+					address = address,
+					methods = methods,
+					protocols = protos,
+					accounts = {},
+					ov = {},
+					remote_id = cid,
+					source = "remote",
+				}
+				d.bugs[#d.bugs + 1] = bug
+				have_slug[slug] = true
+				summary.added = summary.added + 1
+			else
+				local fields_changed = bug.name ~= name or bug.address ~= address
+					or not same_set(bug.methods or {}, methods)
+					or not same_set(bug.protocols or {}, protos)
+				bug.name = name
+				bug.address = address
+				bug.methods = methods
+				bug.protocols = protos
+				bug.remote_id = cid
+				if bug.source == nil or bug.source == "" then bug.source = "remote" end
+				if fields_changed then
+					summary.updated = summary.updated + 1
+				else
+					summary.unchanged = summary.unchanged + 1
+				end
+			end
+			by_remote[cid] = bug
+			by_key[key] = bug
+		end
+	end
+	local ver = tonumber(payload.version)
+	if ver then
+		d.state.bugs_version = math.max(tonumber(d.state.bugs_version) or 0, ver)
+	end
+	d.state.bugs_updated_at = os.date("%Y-%m-%d %H:%M")
+	summary.version = tonumber(d.state.bugs_version) or 0
+	return summary
+end
 
 function M.write_accounts_conf(d)
 	local out = {}
@@ -242,6 +377,7 @@ end
 
 function M.load()
 	local d
+	local fresh = false
 	if fs.access(M.DATA) then
 		local raw = fs.readfile(M.DATA)
 		if raw and #raw > 0 then
@@ -250,7 +386,10 @@ function M.load()
 		end
 	end
 	local def = M.defaults()
-	if not d then d = def end
+	if not d then
+		d = def
+		fresh = true
+	end
 	d.general = d.general or {}
 	merge_defaults(d.general, def.general)
 	d.flags = d.flags or {}
@@ -287,7 +426,9 @@ function M.load()
 	end
 
 	M.seed_account(d)
-	M.seed_bugs(d)
+	-- Seed kartu bawaan hanya untuk data baru; setelah itu kartu dikelola lewat UI
+	-- dan Update Bug supaya kartu yang dihapus user tidak muncul lagi.
+	if fresh then M.seed_bugs(d) end
 	M.write_accounts_conf(d)
 	M.save(d)
 	return d

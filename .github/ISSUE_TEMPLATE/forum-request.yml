@@ -1,0 +1,37 @@
+name: "Forum: Request Bug / Usulan"
+description: "Usulkan kartu bug baru atau perbaikan kartu yang sudah ada."
+title: "[Request] "
+labels: ["forum", "request-bug"]
+body:
+  - type: input
+    id: nama
+    attributes:
+      label: Nama bug / kartu yang diusulkan
+      placeholder: "mis. Bilibili"
+    validations:
+      required: true
+  - type: input
+    id: alamat
+    attributes:
+      label: Alamat / domain (kalau ada)
+      placeholder: "mis. api.bilibili.com"
+    validations:
+      required: false
+  - type: dropdown
+    id: metode
+    attributes:
+      label: Metode yang disarankan
+      options:
+        - WS
+        - SNI
+        - Wildcard
+        - Belum tahu
+    validations:
+      required: true
+  - type: textarea
+    id: alasan
+    attributes:
+      label: Alasan / detail
+      description: Kenapa kartu ini berguna, sudah dicoba atau belum, dsb. Jangan menulis credential atau data akun pribadi.
+    validations:
+      required: true

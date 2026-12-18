@@ -8,6 +8,7 @@ local sys = require "luci.sys"
 local fs = require "nixio.fs"
 local disp = require "luci.dispatcher"
 local tpl = require "luci.template"
+local jsonc = require "luci.jsonc"
 local core = require "luci.model.generator_core"
 
 local CONFDIR = "/etc/openclash/config"
@@ -272,6 +273,38 @@ local function do_bug_delete(d)
 		end
 	end
 	return nil, "Bug tidak ditemukan."
+end
+
+-- Fallback server-side kalau payload dari browser kosong (mis. JS mati).
+local function fetch_remote_cards()
+	for _, url in ipairs(core.BUGS_URLS or {}) do
+		local out = sys.exec('wget -q -T 8 -O - "' .. url .. '" 2>/dev/null')
+		if out and out:find('"cards"', 1, true) then return out end
+		out = sys.exec('curl -fsSL --max-time 8 "' .. url .. '" 2>/dev/null')
+		if out and out:find('"cards"', 1, true) then return out end
+	end
+	return nil
+end
+
+local function do_bug_live_update(d)
+	local payload = fv("payload") or ""
+	if payload == "" then
+		payload = fetch_remote_cards() or ""
+	end
+	if payload == "" then
+		return nil, "Gagal mengambil data bug dari GitHub. Coba lagi saat koneksi internet tersedia."
+	end
+	if fs.access(core.DATA) then
+		local raw = fs.readfile(core.DATA)
+		if raw then fs.writefile(core.DATA .. ".bak", raw) end
+	end
+	local summary, err = core.merge_cards(d, payload)
+	if not summary then
+		return nil, err or "Gagal merge data bug remote."
+	end
+	core.save(d)
+	return string.format("Update bug selesai: %d baru, %d diperbarui, %d tetap, %d dilewati (remote v%d).",
+		summary.added, summary.updated, summary.unchanged, summary.skipped, summary.version or 0), nil
 end
 
 local function do_defaults_save(d)
@@ -717,6 +750,294 @@ local function render_accounts(d, edit_slug)
 	return table.concat(H, "\n")
 end
 
+local LIVE_JS = [==[
+(function(){
+  var el = document.getElementById('og-live-config');
+  if(!el) return;
+  var cfg;
+  try { cfg = JSON.parse(el.textContent); } catch(e) { return; }
+  function trim(v){ return String(v==null?'':v).trim(); }
+  function normList(a, lower){
+    var o = [];
+    if(!Array.isArray(a)) return o;
+    for(var i=0;i<a.length;i++){
+      var s = trim(a[i]);
+      if(lower) s = s.toLowerCase();
+      if(s && o.indexOf(s)<0) o.push(s);
+    }
+    return o;
+  }
+  function sameSet(a,b){
+    if(a.length!==b.length) return false;
+    for(var i=0;i<a.length;i++){ if(b.indexOf(a[i])<0) return false; }
+    return true;
+  }
+  function key(n,a){ return trim(n)+'|'+trim(a); }
+  var byKey={}, byRid={}, bySlug={};
+  (cfg.bugs||[]).forEach(function(b){
+    byKey[key(b.name,b.address)] = b;
+    if(b.rid) byRid[b.rid] = b;
+    if(b.slug) bySlug[b.slug] = b;
+  });
+  function analyze(data){
+    var cards = (data && Array.isArray(data.cards)) ? data.cards : [];
+    var added=0, updated=0;
+    cards.forEach(function(c){
+      if(!c || typeof c!=='object') return;
+      var status = trim(c.status||'active').toLowerCase();
+      if(status && status!=='active') return;
+      var name = trim(c.name), address = trim(c.address);
+      var id = trim(c.id) || (name.toLowerCase().replace(/[^a-z0-9]+/g,'') || 'item');
+      var methods = normList(c.methods,false), protos = normList(c.protocols,true);
+      if(!name || !address || !methods.length || !protos.length) return;
+      var local = byRid[id] || byKey[key(name,address)] || (function(){
+        var sb = bySlug[id];
+        return (sb && trim(sb.name)===name) ? sb : null;
+      })();
+      if(!local){ added++; return; }
+      var lm=normList(local.methods,false), lp=normList(local.protocols,true);
+      if(trim(local.name)!==name || trim(local.address)!==address || !sameSet(lm,methods) || !sameSet(lp,protos)) updated++;
+    });
+    return { added: added, updated: updated, version: Number(data && data.version)||0, data: data };
+  }
+  var badge = document.getElementById('og-bug-badge');
+  var banner = document.getElementById('og-bug-banner');
+  var bannerText = document.getElementById('og-bug-banner-text');
+  var statusEl = document.getElementById('og-live-status');
+  var form = document.getElementById('og-live-form');
+  var payload = document.getElementById('og-live-payload');
+  var btn = document.getElementById('og-live-btn');
+  function render(info){
+    var total = info.added + info.updated;
+    if(badge){
+      if(info.added>0){ badge.textContent = info.added + ' baru'; badge.hidden = false; }
+      else if(info.updated>0){ badge.textContent = 'update'; badge.hidden = false; }
+      else { badge.hidden = true; }
+    }
+    if(banner && bannerText){
+      if(total>0){
+        var parts = [];
+        if(info.added>0) parts.push(info.added + ' bug baru');
+        if(info.updated>0) parts.push(info.updated + ' bug diperbarui');
+        bannerText.textContent = 'Ada ' + parts.join(' dan ') + ' di katalog GitHub. Klik Update Bug untuk menyinkronkan.';
+        banner.hidden = false;
+      } else { banner.hidden = true; }
+    }
+    if(statusEl){
+      var s = 'Remote v' + info.version + ' \u00b7 Terakhir sinkron: ' + (cfg.lastSync || 'belum pernah');
+      if(total>0) s += ' \u00b7 ' + info.added + ' baru, ' + info.updated + ' update';
+      statusEl.textContent = s;
+    }
+  }
+  function fetchJson(url){
+    return new Promise(function(resolve, reject){
+      var done = false;
+      var timer = setTimeout(function(){ if(!done){ done = true; reject(new Error('timeout')); } }, 7000);
+      fetch(url, { cache: 'no-store' }).then(function(r){
+        if(!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      }).then(function(j){
+        if(!done){ done = true; clearTimeout(timer); resolve(j); }
+      }).catch(function(e){
+        if(!done){ done = true; clearTimeout(timer); reject(e); }
+      });
+    });
+  }
+  function loadRemote(){
+    var urls = cfg.urls || [];
+    return new Promise(function(resolve, reject){
+      if(!urls.length){ reject(new Error('no url')); return; }
+      var i = 0;
+      function next(){
+        if(i >= urls.length){ reject(new Error('offline')); return; }
+        fetchJson(urls[i++]).then(resolve).catch(next);
+      }
+      next();
+    });
+  }
+  var remote = null;
+  if(badge || statusEl){
+    loadRemote().then(function(data){
+      remote = data;
+      render(analyze(data));
+    }).catch(function(){
+      if(statusEl) statusEl.textContent = 'Cek remote gagal (offline / GitHub diblokir) \u00b7 Terakhir sinkron: ' + (cfg.lastSync || 'belum pernah');
+    });
+  }
+  if(form){
+    form.addEventListener('submit', function(ev){
+      if(payload && payload.value) return;
+      ev.preventDefault();
+      if(btn){ btn.disabled = true; btn.textContent = 'Mengambil...'; }
+      var send = function(){
+        if(payload && remote) payload.value = JSON.stringify(remote);
+        form.submit();
+      };
+      if(remote){ send(); return; }
+      loadRemote().then(function(data){ remote = data; send(); }).catch(function(){
+        if(btn){ btn.disabled = false; btn.textContent = 'Update Bug'; }
+        form.submit();
+      });
+    });
+  }
+})();
+]==]
+
+local COMMUNITY_JS = [==[
+(function(){
+  var root = document.getElementById('og-forum');
+  if(!root) return;
+  var repo = root.getAttribute('data-repo');
+  var api = 'https://api.github.com/repos/' + repo + '/issues?state=open&labels=forum&per_page=30&sort=updated&direction=desc';
+  var cacheKey = 'og.forum.v1.' + repo;
+  var listEl = document.getElementById('og-forum-list');
+  var statusEl = document.getElementById('og-forum-status');
+  var searchEl = document.getElementById('og-forum-search');
+  var chips = root.querySelectorAll('.og-chip[data-label]');
+  var state = { items: [], label: '' };
+  function el(tag, cls, text){ var e = document.createElement(tag); if(cls) e.className = cls; if(text != null) e.textContent = text; return e; }
+  function safeUrl(u){
+    return (typeof u === 'string' && u.indexOf('https://github.com/' + repo + '/issues/') === 0) ? u : ('https://github.com/' + repo + '/issues');
+  }
+  function fmtDate(s){
+    if(!s) return '';
+    var d = new Date(s);
+    if(isNaN(d.getTime())) return '';
+    return d.toLocaleDateString();
+  }
+  function readCache(){
+    try {
+      var raw = localStorage.getItem(cacheKey);
+      if(!raw) return null;
+      var o = JSON.parse(raw);
+      if(o && o.ts && (Date.now() - o.ts) < 300000 && Array.isArray(o.items)) return o.items;
+    } catch(e) {}
+    return null;
+  }
+  function writeCache(items){
+    try { localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), items: items })); } catch(e) {}
+  }
+  function cardText(it){ return [it.title, it.body, it.user, (it.labels || []).join(' ')].join(' ').toLowerCase(); }
+  function setStatus(text){
+    while(statusEl.firstChild) statusEl.removeChild(statusEl.firstChild);
+    if(text) statusEl.appendChild(el('span', null, text));
+  }
+  function render(){
+    while(listEl.firstChild) listEl.removeChild(listEl.firstChild);
+    var q = (searchEl.value || '').trim().toLowerCase();
+    var items = state.items.filter(function(it){
+      if(state.label && (it.labels || []).indexOf(state.label) < 0) return false;
+      if(q && cardText(it).indexOf(q) < 0) return false;
+      return true;
+    });
+    if(!items.length){
+      listEl.appendChild(el('div', 'og-forum-empty', state.items.length ? 'Tidak ada thread yang cocok dengan filter/pencarian.' : 'Belum ada thread di forum. Jadilah yang pertama membuat thread!'));
+      return;
+    }
+    items.forEach(function(it){
+      var item = el('div', 'og-forum-item');
+      var main = el('div', 'og-forum-main');
+      var title = el('a', 'og-forum-title', it.title);
+      title.href = safeUrl(it.url); title.target = '_blank'; title.rel = 'noopener';
+      main.appendChild(title);
+      var meta = el('div', 'og-forum-meta');
+      meta.appendChild(el('span', null, '#' + it.number));
+      meta.appendChild(el('span', null, 'oleh ' + (it.user || '?')));
+      if(it.updated) meta.appendChild(el('span', null, 'diperbarui ' + fmtDate(it.updated)));
+      meta.appendChild(el('span', null, it.comments + ' balasan'));
+      main.appendChild(meta);
+      if(it.labels && it.labels.length){
+        var labels = el('div', 'og-forum-labels');
+        it.labels.forEach(function(l){ labels.appendChild(el('span', 'og-labeltag', '#' + l)); });
+        main.appendChild(labels);
+      }
+      item.appendChild(main);
+      var act = el('a', 'btn cbi-button og-forum-open', 'Buka');
+      act.href = safeUrl(it.url); act.target = '_blank'; act.rel = 'noopener';
+      item.appendChild(act);
+      listEl.appendChild(item);
+    });
+  }
+  function mapIssue(raw){
+    var labels = (raw.labels || []).map(function(l){ return (l && typeof l === 'object') ? String(l.name || '') : String(l || ''); }).filter(Boolean);
+    return {
+      number: Number(raw.number) || 0,
+      title: String(raw.title || ''),
+      body: String(raw.body || '').slice(0, 2000),
+      user: (raw.user && raw.user.login) ? String(raw.user.login) : '',
+      updated: raw.updated_at || '',
+      comments: Number(raw.comments) || 0,
+      labels: labels,
+      url: safeUrl(raw.html_url)
+    };
+  }
+  function load(force){
+    var cached = force ? null : readCache();
+    if(cached){ state.items = cached; setStatus(''); render(); return; }
+    setStatus('Memuat thread dari GitHub...');
+    fetch(api, { cache: 'no-store', headers: { 'Accept': 'application/vnd.github+json' } }).then(function(r){
+      if(!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function(data){
+      var items = (Array.isArray(data) ? data : [])
+        .filter(function(raw){ return raw && !raw.pull_request; })
+        .map(mapIssue);
+      state.items = items;
+      writeCache(items);
+      setStatus('');
+      render();
+    }).catch(function(){
+      setStatus('Gagal memuat thread dari GitHub (offline / kena rate limit API). Buka langsung di GitHub untuk melihat dan membalas thread.');
+    });
+  }
+  chips.forEach(function(chip){
+    chip.addEventListener('click', function(ev){
+      ev.preventDefault();
+      chips.forEach(function(c){ c.classList.remove('active'); });
+      chip.classList.add('active');
+      state.label = chip.getAttribute('data-label') || '';
+      render();
+    });
+  });
+  searchEl.addEventListener('input', render);
+  var searchBtn = document.getElementById('og-forum-search-btn');
+  if(searchBtn) searchBtn.addEventListener('click', function(ev){
+    ev.preventDefault();
+    var q = (searchEl.value || '').trim();
+    var url = 'https://github.com/' + repo + '/issues?q=is%3Aissue+label%3Aforum' + (q ? ('+' + encodeURIComponent(q)) : '');
+    window.open(url, '_blank', 'noopener');
+  });
+  load(false);
+})();
+]==]
+
+local function render_tab_community(d)
+	local repo = core.REPO
+	local gh = "https://github.com/" .. repo
+	local H = {}
+	local function add(s) H[#H + 1] = s end
+	add('<div class="cbi-section" id="og-forum" data-repo="' .. esc(repo) .. '">')
+	add('<h3>Komunitas</h3>')
+	add('<p class="og-forum-desc">Forum diskusi Config Generator berbasis GitHub Issues: sharing bug, metode, provider, dan request kartu baru. Buat thread atau balas langsung di GitHub; moderasi oleh admin repo.</p>')
+	add('<div class="og-forum-toolbar">')
+	add('<a class="btn cbi-button cbi-button-add" href="' .. gh .. '/issues/new/choose" target="_blank" rel="noopener">+ Buat Thread</a>')
+	add('<a class="btn cbi-button" href="' .. gh .. '/issues?q=is%3Aissue+label%3Aforum" target="_blank" rel="noopener">Buka di GitHub</a>')
+	add('<input type="text" id="og-forum-search" class="cbi-input-text" placeholder="Cari judul / isi thread..." />')
+	add('<a class="btn cbi-button" id="og-forum-search-btn" href="' .. gh .. '/issues?q=is%3Aissue+label%3Aforum" target="_blank" rel="noopener">Cari di GitHub</a>')
+	add('</div>')
+	add('<div class="og-forum-chips">')
+	for _, item in ipairs({ { "", "Semua" }, { "bug-share", "bug-share" }, { "metode", "metode" }, { "provider", "provider" }, { "request-bug", "request-bug" } }) do
+		add('<a href="#" class="og-chip' .. (item[1] == "" and " active" or "") .. '" data-label="' .. esc(item[1]) .. '">' .. esc(item[2]) .. '</a>')
+	end
+	add('</div>')
+	add('<div id="og-forum-status" class="og-forum-status"></div>')
+	add('<div id="og-forum-list" class="og-forum-list"></div>')
+	add('<div class="og-forum-note">Butuh akun GitHub untuk membuat thread / membalas. Jangan pernah menulis credential, password, UUID, atau data akun pribadi di forum.</div>')
+	add('</div>')
+	add('<script>' .. COMMUNITY_JS .. '</script>')
+	return table.concat(H, "\n")
+end
+
 local BUGS_PER_PAGE = 10
 
 local function render_bugs(d, edit_slug)
@@ -797,11 +1118,21 @@ local function render_bugs(d, edit_slug)
 	local from = (p - 1) * BUGS_PER_PAGE + 1
 	local to = math.min(total, p * BUGS_PER_PAGE)
 
+	local last_sync = d.state.bugs_updated_at or ""
+	local sync_text = (last_sync ~= "") and ("Terakhir sinkron: " .. last_sync) or "Belum pernah sinkron dengan katalog GitHub."
+
+	add('<div class="og-flash og-info" id="og-bug-banner" hidden><span id="og-bug-banner-text"></span> <button class="btn cbi-button cbi-button-apply" type="submit" form="og-live-form">Update sekarang</button></div>')
 	add('<div class="cbi-section"><h3>Bug / Kartu <span class="og-count">(' .. total .. ')</span></h3>')
 	add('<div class="og-actions">')
 	add(link_button("+ Tambah Bug", build_url("tab=bug&edit=bug"), "cbi-button cbi-button-add"))
-	add(form_open("bug_seed", "og-inline") .. '<button class="btn cbi-button" type="submit">Seed 31 Kartu Audit</button></form>')
+	add('<form id="og-live-form" method="post" action="" class="og-inline" style="margin:0">')
+	add('<input type="hidden" name="tab" value="bug" />')
+	add('<input type="hidden" name="action" value="bug_live_update" />')
+	add('<input type="hidden" name="payload" id="og-live-payload" value="" />')
+	add('<button class="btn cbi-button cbi-button-apply" type="submit" id="og-live-btn">Update Bug</button>')
+	add('</form>')
 	add('</div>')
+	add('<div class="og-live-status" id="og-live-status">Remote: cek otomatis saat halaman dibuka &middot; ' .. esc(sync_text) .. '</div>')
 
 	add('<div class="og-table-wrap"><table class="table cbi-section-table"><tr class="tr cbi-section-table-titles anonymous">')
 	for _, h in ipairs({ "Nama", "Alamat", "Metode", "Protokol", "Akun", "Override", "Aksi" }) do
@@ -1054,10 +1385,8 @@ function action_page()
 		msg, err = do_bug_save(d)
 	elseif action == "bug_delete" then
 		msg, err = do_bug_delete(d)
-	elseif action == "bug_seed" then
-		core.seed_bugs(d)
-		core.save(d)
-		msg = "Seed 31 kartu audit ditambahkan."
+	elseif action == "bug_live_update" then
+		msg, err = do_bug_live_update(d)
 	elseif action == "defaults_save" then
 		msg, err = do_defaults_save(d)
 	elseif action == "groups_save" then
@@ -1090,17 +1419,18 @@ function action_page()
 			tab = "generate"
 		end
 	end
-	local valid_tabs = { generate = true, account = true, bug = true, group = true, rules = true, defaults = true }
+	local valid_tabs = { generate = true, account = true, bug = true, group = true, rules = true, defaults = true, community = true }
 	if not valid_tabs[tab] then tab = "generate" end
 	CUR_TAB = tab
 
 	local tabs = {
 		{ "generate", "GENERATE" },
 		{ "account", "ACCOUNT" },
-		{ "bug", "BUG" },
+		{ "bug", 'BUG <span class="og-badge" id="og-bug-badge" hidden></span>' },
 		{ "group", "GROUP" },
 		{ "rules", "RULES & DNS" },
 		{ "defaults", "DEFAULTS" },
+		{ "community", "KOMUNITAS" },
 	}
 
 	local active = (sys.exec("uci -q get openclash.config.config_path") or ""):gsub("%s+$", "")
@@ -1137,8 +1467,31 @@ function action_page()
 		add(render_rules_dns(d))
 	elseif tab == "defaults" then
 		add(render_defaults(d))
+	elseif tab == "community" then
+		add(render_tab_community(d))
 	end
 	add('</div>')
+
+	local live = {
+		repo = core.REPO,
+		urls = core.BUGS_URLS,
+		version = tonumber(d.state.bugs_version) or 0,
+		lastSync = d.state.bugs_updated_at or "",
+		bugs = {},
+	}
+	for _, b in ipairs(d.bugs) do
+		live.bugs[#live.bugs + 1] = {
+			slug = b.slug or "",
+			rid = b.remote_id or "",
+			name = b.name or "",
+			address = b.address or "",
+			methods = b.methods or {},
+			protocols = b.protocols or {},
+		}
+	end
+	local live_cfg = jsonc.stringify(live):gsub("</", "<\\/")
+	add('<script type="application/json" id="og-live-config">' .. live_cfg .. '</script>')
+	add('<script>' .. LIVE_JS .. '</script>')
 	add('<div class="og-cta"><span>Config Generator &mdash; <a href="https://github.com/imcholis/config-generator-openwrt" target="_blank" rel="noopener">github.com/imcholis/config-generator-openwrt</a></span><span class="og-cta-note">For educational purposes only</span></div>')
 	add('</div>')
 

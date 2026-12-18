@@ -1,0 +1,19 @@
+name: "Forum: Sharing Metode"
+description: "Diskusi, temuan, atau tutorial seputar metode WS / SNI / Wildcard."
+title: "[Metode] "
+labels: ["forum", "metode"]
+body:
+  - type: input
+    id: topik
+    attributes:
+      label: Topik
+      placeholder: "mis. Wildcard suffix yang jalan di provider X"
+    validations:
+      required: true
+  - type: textarea
+    id: isi
+    attributes:
+      label: Isi
+      description: Jelaskan detail metode, settingan, dan hasilnya. Jangan menulis credential, password, UUID, atau data akun pribadi.
+    validations:
+      required: true

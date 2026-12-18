@@ -10,6 +10,8 @@ A LuCI web page for OpenWrt that turns a list of **bugs** (card/domain entries) 
 
 - **Multi account** — server, WS TLS name, wildcard suffix, credential, port, notes, expiry.
 - **Bug / card manager** — name, address, methods (`WS`, `SNI`, `Wildcard`), protocols (`Trojan`, `VLESS`, `VMess`), per-bug overrides (server, SNI, Host, path, port, cipher, alterId, UDP, TLS, skip-cert-verify), per-bug account binding.
+- **Update Bug (live catalog)** — tombol di tab BUG menarik katalog terbaru dari `bugs/cards.json` di repo ini (raw GitHub + jsDelivr fallback), merge kartu baru/perubahan ke data lokal, dan menampilkan badge di tab BUG + banner notifikasi saat ada update. Pengecekan dilakukan di browser saat halaman dibuka, jadi tidak butuh router bisa akses GitHub.
+- **Komunitas** — tab KOMUNITAS menampilkan forum GitHub Issues repo ini (sharing bug, metode, provider, request kartu) dengan filter label, pencarian, tombol buat thread, dan link balas ke GitHub. Tanpa hosting tambahan; moderasi oleh admin repo.
 - **Presets** — `STANDAR (SEKARANG)`, `POLOSAN`, `FALLBACK 2 AKUN`, `LOAD-BALANCE 2 AKUN`, `AUTO-TEST`, `FALLBACK BUG`, `GAME DIRECT`, `MULTI-METODE`.
 - **Default output is plain** — only `proxies:` — every extra feature is an explicit checkbox.
 - **Groups** — per-bug (`BUG - name`), per-method (`MODE - WS/SNI/Wildcard`), auto fastest (`AUTO - Tercepat`), fallback (`AUTO - Cadangan`), load-balance (`AUTO - Bagi Rata`), manual (`SEMUA - Pilih Manual`), and a top selector `PILIH DI SINI` used as the `MATCH` target.
@@ -17,7 +19,7 @@ A LuCI web page for OpenWrt that turns a list of **bugs** (card/domain entries) 
 - **Defaults tab** — proxy defaults (name format, port, paths per protocol, cipher, alterId, toggles) and general options (profile, tcp-concurrent, unified-delay, ip-version, sniffer).
 - **Generate** — pick accounts, bugs, methods, protocols, output filename, preview the YAML, download, **set active + restart OpenClash**, and rollback to the previous config.
 - **Account overlay hook** — generated proxies store `x-akun` / `x-mode` markers; a custom OpenClash overwrite hook re-applies account values on every start, so changing an account updates all proxies without regenerating.
-- **Tabbed UI** — native LuCI tab menu, six tabs, compact layout inside the OpenWrt theme.
+- **Tabbed UI** — native LuCI tab menu, seven tabs, compact layout inside the OpenWrt theme.
 - **Watermark** — generated configs start with a YAML comment linking back to this repo.
 
 ## Screenshots
@@ -55,7 +57,7 @@ wget -qO- https://cdn.jsdelivr.net/gh/imcholis/config-generator-openwrt@main/ins
 
 The script is non-interactive and idempotent. It:
 
-1. downloads the four LuCI files into `/usr/lib/lua/luci/...`;
+1. downloads the three LuCI files into `/usr/lib/lua/luci/...`;
 2. merges the account overlay block into `/etc/openclash/custom/openclash_custom_overwrite.sh` (or creates the file if missing, backup kept as `.bak`);
 3. clears the LuCI cache.
 
@@ -71,10 +73,11 @@ Then refresh LuCI — the menu **Services → Config Generator** appears. Open `
 |---|---|
 | **GENERATE** | Preset buttons, account/bug selection, method & protocol filters, output filename, `Set aktif + restart OpenClash`, **Preview**, **Generate**, download last file, **Rollback**. |
 | **ACCOUNT** | Manage accounts. Saving changes to server / TLS / suffix / credential / port restarts OpenClash automatically. |
-| **BUG** | Manage cards; paginated 10 per page; add, edit, delete, and `Seed 31 Kartu Audit`. |
+| **BUG** | Manage cards; paginated 10 per page; add, edit, delete, and **Update Bug** (tarik katalog terbaru dari GitHub + notifikasi bug baru). |
 | **GROUP** | Feature checkboxes + optional group editor table (token members `@BUG`, `@BUG:WS`, `@AKUN:slug`, `@PROXIES`). |
 | **RULES & DNS** | DNS fields, rule toggles, editable rule table, game-direct mode. |
 | **DEFAULTS** | Proxy defaults and general options. |
+| **KOMUNITAS** | Forum GitHub Issues repo: filter kategori (`bug-share`, `metode`, `provider`, `request-bug`), pencarian, buat thread / balas di GitHub. |
 
 ### Picking a group in the Clash dashboard
 
@@ -91,6 +94,35 @@ The generated config uses descriptive group names:
 | `BUG - <name>` | Select a specific bug |
 
 Example: open `PILIH DI SINI` → choose `AUTO - Tercepat`, or `BUG - Zoom` for a single card.
+
+### Update Bug (live catalog)
+
+Kartu bug bawaan ada di [`bugs/cards.json`](bugs/cards.json). Klik **Update Bug** di tab BUG untuk menarik katalog terbaru dari GitHub:
+
+- Saat halaman Config Generator dibuka, browser mengecek `bugs/cards.json` (raw GitHub, fallback jsDelivr) dan membandingkannya dengan kartu lokal. Kalau ada kartu baru / berubah, muncul badge di tab **BUG** dan banner **"Ada N bug baru …"** dengan tombol **Update Bug**.
+- Klik **Update Bug** → data remote dikirim ke router, di-merge ke `/etc/openclash/generator/data.json` (backup sebelumnya disimpan di `data.json.bak`), lalu flash menampilkan jumlah `baru / diperbarui / tetap / dilewati`.
+- Merge mencocokkan kartu lewat `remote_id`, `name|address`, atau `slug`; kartu yang cocok di-update (`name`, `address`, `methods`, `protocols`), sedangkan `accounts` dan override (`ov`) milik user dipertahankan. Kartu lokal yang tidak ada di remote tidak dihapus.
+- Fresh install (`data.json` belum ada) tetap otomatis di-seed 31 kartu bawaan; setelah itu kartu yang dihapus tidak muncul lagi.
+
+### Kontribusi Bug
+
+1. Edit [`bugs/cards.json`](bugs/cards.json) — tambah/ubah objek di `cards`:
+   ```json
+   { "id": "contoh", "name": "Contoh", "address": "contoh.example.com",
+     "methods": ["WS"], "protocols": ["trojan", "vless", "vmess"], "status": "active" }
+   ```
+2. Bump `version` (dan `updated_at`). Deteksi di tool tetap jalan walau `version` lupa di-bump karena perbandingan berbasis isi kartu.
+3. Buka Pull Request ke repo ini. Admin me-review, merge ke `main`, dan user lain otomatis dapat notifikasi **Update Bug**.
+4. Kartu dengan `"status": "inactive"` dilewati saat merge — pakai untuk menonaktifkan kartu tanpa menghapusnya.
+
+### Komunitas
+
+Tab **KOMUNITAS** adalah forum berbasis **GitHub Issues** publik repo ini (tidak ada server/hosting tambahan):
+
+- Buat thread lewat **+ Buat Thread** → pilih template (Sharing Bug, Sharing Metode, Sharing Provider, Request Bug). Template otomatis memberi label `forum` + label kategori.
+- Reply thread, cari, dan moderasi (label, close, hapus komentar, pin) dilakukan di GitHub; admin = owner/collaborator repo.
+- Tab KOMUNITAS membaca 30 thread terbuka berlabel `forum` via GitHub REST API (cache 5 menit di browser), bisa difilter per label & dicari; tombol **Cari di GitHub** membuka pencarian penuh GitHub.
+- Tidak butuh token; jika API kena rate limit / offline, tab menampilkan link langsung ke GitHub.
 
 ### Plain output example
 
@@ -124,7 +156,7 @@ proxies:
 wget -qO- https://raw.githubusercontent.com/imcholis/config-generator-openwrt/main/uninstall.sh | sh
 ```
 
-This removes the four LuCI files and the hook block; `/etc/openclash/generator/` data is kept. Add `--purge` to also delete the data:
+This removes the three LuCI files and the hook block; `/etc/openclash/generator/` data is kept. Add `--purge` to also delete the data:
 
 ```sh
 wget -qO- https://raw.githubusercontent.com/imcholis/config-generator-openwrt/main/uninstall.sh | sh -s -- --purge
@@ -149,10 +181,12 @@ files/
   usr/lib/lua/luci/view/generator/index.htm        header/footer + scoped CSS
   etc/openclash/custom/akun_overlay_block.sh       hook block (markers included)
 screenshots/            UI screenshots (demo data)
+bugs/cards.json         katalog bug untuk tombol Update Bug (live update via GitHub)
+.github/ISSUE_TEMPLATE/ template forum/komunitas (GitHub Issues)
 ```
 
 ## Credits
 
 - [Loyalsoldier/clash-rules](https://github.com/Loyalsoldier/clash-rules) — adblock rule provider (`reject.txt`).
 - [OpenClash](https://github.com/vernesong/OpenClash) — custom overwrite hook and runtime.
-- The 31 bug cards in `SEED_CARDS` are example data from the original author's provider audit.
+- The 31 bug cards in `bugs/cards.json` / `SEED_CARDS` are example data from the original author's provider audit.

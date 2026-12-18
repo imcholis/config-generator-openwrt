@@ -1,0 +1,19 @@
+name: "Forum: Sharing Provider"
+description: "Info, pengalaman, atau rekomendasi provider / akun VPS untuk Config Generator."
+title: "[Provider] "
+labels: ["forum", "provider"]
+body:
+  - type: input
+    id: topik
+    attributes:
+      label: Topik
+      placeholder: "mis. Pengalaman pakai akun di provider X"
+    validations:
+      required: true
+  - type: textarea
+    id: isi
+    attributes:
+      label: Isi
+      description: Jelaskan pengalaman / info provider, format server, TLS name, suffix, dan hal yang perlu diperhatikan. Jangan menulis credential, password, UUID, atau data akun pribadi.
+    validations:
+      required: true

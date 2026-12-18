@@ -1,0 +1,41 @@
+name: "Forum: Sharing Bug"
+description: "Bagikan kartu / bug CDN yang berfungsi ke komunitas (metode WS/SNI/Wildcard)."
+title: "[Bug] "
+labels: ["forum", "bug-share"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Terima kasih sudah berbagi! Isi data kartu sedetail mungkin supaya user lain bisa mencoba.
+        **Jangan pernah menulis credential, password, UUID, atau data akun pribadi di sini.**
+  - type: input
+    id: nama
+    attributes:
+      label: Nama bug / kartu
+      placeholder: "mis. ZOOM"
+    validations:
+      required: true
+  - type: input
+    id: alamat
+    attributes:
+      label: Alamat / domain
+      placeholder: "mis. support.zoom.us"
+    validations:
+      required: true
+  - type: dropdown
+    id: metode
+    attributes:
+      label: Metode
+      options:
+        - WS
+        - SNI
+        - Wildcard
+    validations:
+      required: true
+  - type: textarea
+    id: detail
+    attributes:
+      label: Detail / catatan
+      description: Provider / akun yang dipakai, kecepatan, hasil tes, masa aktif, dll. Jangan sebut credential.
+    validations:
+      required: true
